@@ -94,3 +94,28 @@ async fn simulate_transaction_rejects_malformed_response() {
         sentinel_core::SentinelError::SerializationError(_)
     ));
 }
+
+#[tokio::test]
+async fn simulation_options_send_instruction_leeway() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/"))
+        .respond_with(|request: &wiremock::Request| {
+            let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+            assert_eq!(body["params"]["resourceConfig"]["instructionLeeway"], 1234);
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "jsonrpc": "2.0", "id": 1,
+                "result": { "minResourceFee": "10", "latestLedger": 99 }
+            }))
+        })
+        .mount(&server)
+        .await;
+
+    let client = SorobanRpcClient::new(server.uri());
+    SimulationEngine::simulate_transaction_with_options(
+        &client,
+        &transaction_xdr().await,
+        99,
+        sentinel_core::SimulationOptions { instruction_leeway: Some(1234) },
+    ).await.unwrap();
+}

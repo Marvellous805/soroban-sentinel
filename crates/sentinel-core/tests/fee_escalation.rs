@@ -22,7 +22,8 @@ async fn fee_stats_drive_urgency_percentiles_and_respect_the_cap() {
                 "sorobanInclusionFee": {
                     "p50": "100",
                     "p80": "600",
-                    "p90": "1200"
+                    "p90": "1200",
+                    "p99": "1500"
                 }
             }
         })))
@@ -36,6 +37,7 @@ async fn fee_stats_drive_urgency_percentiles_and_respect_the_cap() {
         .expect("feeStats should parse");
     let recommendation = recommend_inclusion_fee(stats, FeeUrgency::Critical, 1_000).unwrap();
 
+    assert_eq!(stats.p99, 1500);
     assert_eq!(recommendation.percentile, 90);
     assert_eq!(recommendation.fee_stroops, 1_000);
     assert!(recommendation.capped);

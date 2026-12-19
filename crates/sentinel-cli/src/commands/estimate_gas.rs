@@ -44,6 +44,9 @@ struct EstimateReport {
     estimated_write_bytes: u64,
     recommended_write_bytes: u64,
     estimate_method: &'static str,
+    selected_fee_percentile: Option<String>,
+    estimated_inclusion_fee_stroops: Option<u64>,
+    resource_leeway_instructions: u32,
     entries: Vec<EntryEstimate>,
 }
 
@@ -225,17 +228,31 @@ pub async fn run_estimate_gas(args: EstimateGasArgs) -> i32 {
             return EXIT_INVALID_ARGS;
         }
     };
+    let (selected_fee_percentile, estimated_inclusion_fee_stroops) = match args.fee_percentile.as_deref() {
+        Some(percentile) => match client.get_fee_stats().await {
+            Ok(stats) => (Some(percentile.to_owned()), percentile_fee(&stats, percentile)),
+            Err(error) => {
+                eprintln!("Warning: getFeeStats unavailable ({error}); fee estimate omitted");
+                (Some(percentile.to_owned()), None)
+            }
+        },
+        None => (None, None),
+    };
+    let resource_leeway_instructions = u32::from(args.resource_leeway.unwrap_or(0)) * 500;
     let report = EstimateReport {
         contract_id: args.contract_id,
         network: args.network,
         extend_by_ledgers: args.extend_by,
         safety_buffer_percent: SAFETY_BUFFER_PERCENT,
         estimated_cpu_instructions: cpu,
-        recommended_cpu_instructions: with_safety_buffer(cpu),
+        recommended_cpu_instructions: with_safety_buffer(cpu).saturating_add(u64::from(resource_leeway_instructions)),
         estimated_read_bytes: read,
         recommended_read_bytes: with_safety_buffer(read),
         estimated_write_bytes: write,
         recommended_write_bytes: with_safety_buffer(write),
+        selected_fee_percentile,
+        estimated_inclusion_fee_stroops,
+        resource_leeway_instructions,
         estimate_method: "planning heuristic: 75,000 base CPU + 50,000 per footprint entry + 100 per entry-XDR byte; byte counts use canonical XDR",
         entries: estimates,
     };
@@ -251,6 +268,15 @@ pub async fn run_estimate_gas(args: EstimateGasArgs) -> i32 {
         print_text(&report);
     }
     0
+}
+
+fn percentile_fee(stats: &sentinel_core::domain::FeePercentiles, percentile: &str) -> Option<u64> {
+    match percentile {
+        "p50" => Some(stats.p50),
+        "p90" => Some(stats.p90),
+        "p99" => Some(stats.p99),
+        _ => None,
+    }
 }
 
 fn with_safety_buffer(value: u64) -> u64 {
@@ -305,7 +331,9 @@ fn print_text(report: &EstimateReport) {
         report.recommended_read_bytes,
         report.recommended_write_bytes
     );
-    println!(
-        "CPU is a planning heuristic; simulate the final transaction for protocol-measured limits."
-    );
+    println!("Additional simulation instruction leeway: {}", report.resource_leeway_instructions);
+    if let Some(fee) = report.estimated_inclusion_fee_stroops {
+        println!("Estimated {} inclusion fee: {} stroops", report.selected_fee_percentile.as_deref().unwrap_or(""), fee);
+    }
+    println!("CPU is a planning heuristic; simulate the final transaction for protocol-measured limits.");
 }

@@ -1005,6 +1005,26 @@ impl SimulationEngine for SorobanRpcClient {
             cpu_instructions: result.cpu_instructions,
             memory_bytes: result.memory_bytes,
         })
+    }    
+    async fn simulate_transaction_with_options(
+        &self,
+        transaction_xdr_base64: &str,
+        latest_ledger: u32,
+        options: SimulationOptions,
+    ) -> SentinelResult<crate::ports::RentEstimate> {
+        let result = SorobanRpcClient::simulate_transaction_with_options(
+            self,
+            transaction_xdr_base64,
+            "",
+            latest_ledger,
+            options,
+        ).await?;
+        Ok(crate::ports::RentEstimate {
+            min_resource_fee_stroops: result.min_resource_fee,
+            latest_ledger: result.latest_ledger,
+            cpu_instructions: result.cpu_instructions,
+            memory_bytes: result.memory_bytes,
+        })
     }
 }
 
@@ -1141,6 +1161,8 @@ fn parse_fee_percentiles(result: &serde_json::Value) -> SentinelResult<FeePercen
         p50: parse("p50")?,
         p80: parse("p80")?,
         p90: parse("p90")?,
+        p99: stats.get("p99").map(|_| parse("p99")).transpose()?.unwrap_or(parse("p90")?),
+        p99: stats.get("p99").map(|_| parse("p99")).transpose()?.unwrap_or(parse("p90")?),
     })
 }
 
