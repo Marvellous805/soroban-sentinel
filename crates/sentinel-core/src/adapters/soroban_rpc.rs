@@ -1015,7 +1015,7 @@ impl SimulationEngine for SorobanRpcClient {
             cpu_instructions: result.cpu_instructions,
             memory_bytes: result.memory_bytes,
         })
-    }    
+    }
     async fn simulate_transaction_with_options(
         &self,
         transaction_xdr_base64: &str,
