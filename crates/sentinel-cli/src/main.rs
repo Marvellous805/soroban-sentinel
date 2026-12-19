@@ -101,6 +101,7 @@ async fn main() {
         Commands::Trend(args) => commands::run_trend(args),
         Commands::Sac(args) => commands::run_sac(args).await,
         Commands::UpgradeCheck(args) => commands::run_upgrade_check(args).await,
+        Commands::Deps(args) => commands::run_deps(args).await,
     };
 
     // Flush buffered spans/metrics before exiting, since `process::exit`
