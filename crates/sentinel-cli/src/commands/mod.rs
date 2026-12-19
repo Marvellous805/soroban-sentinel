@@ -21,6 +21,7 @@ pub mod sac;
 pub mod scan;
 pub mod service;
 pub mod trace_route;
+pub mod upgrade_check;
 #[cfg(feature = "tui")]
 pub mod tui;
 
@@ -51,6 +52,7 @@ pub mod doctor;
 pub mod events;
 pub mod watch;
 pub use service::run_install_service;
+pub use upgrade_check::run_upgrade_check;
 
 pub mod export_openapi;
 pub mod health_matrix;

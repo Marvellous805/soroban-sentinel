@@ -96,6 +96,8 @@ pub enum Commands {
 
     /// Inspect a Stellar Asset Contract's instance metadata, admin, and holder/allowance TTLs
     Sac(SacArgs),
+    /// Pin and verify fleet contract WASM hashes
+    UpgradeCheck(UpgradeCheckArgs),
 
     /// Discover a contract's dependency graph from ContractInstance storage references
     Deps(DepsArgs),
@@ -182,6 +184,20 @@ pub struct DoctorArgs {
     /// Disable ANSI color codes in text output (also honored via the NO_COLOR environment variable)
     #[arg(long = "no-color")]
     pub no_color: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct UpgradeCheckArgs {
+    #[arg(long, default_value = "sentinel.toml", value_name = "PATH")]
+    pub config: std::path::PathBuf,
+    #[arg(long, default_value = "sentinel.lock", value_name = "PATH")]
+    pub lockfile: std::path::PathBuf,
+    #[arg(long, conflicts_with = "update")]
+    pub init: bool,
+    #[arg(long)]
+    pub update: bool,
+    #[arg(long, default_value = "text", value_parser = ["text", "json"])]
+    pub format: String,
 }
 
 #[derive(Args, Debug, Clone)]

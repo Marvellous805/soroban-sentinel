@@ -114,7 +114,8 @@ pub use ttl::{
 };
 pub use upgrade::{
     detect_contract_upgrade, format_contract_code_hash, ContractUpgradeBaseline,
-    ContractUpgradeEvent,
+    ContractUpgradeEvent, ContractCodeLock, ContractUpgradeLock, ContractUpgradeDiff,
+    compare_contract_upgrade_locks,
 };
 pub use wasm_analysis::{analyze_wasm_sections, WasmAnalysis, WasmSectionSizes};
 pub use wasm_graph::{WasmDependencyGraph, WasmGraphError, WasmGraphNode, WasmRentLiability};
