@@ -14,7 +14,7 @@ pub mod webhook;
 pub mod xdr_keys;
 
 pub use auth::{
-    footprint_to_xdr_base64, parse_ledger_footprint, read_only_footprint, split_footprint_keys,
+    footprint_to_xdr_base64, parse_ledger_footprint, read_only_footprint, read_secret_file, split_footprint_keys,
 };
 pub use failover_rpc::{EndpointHealthSnapshot, FailoverConfig, MultiRpcFailoverReader};
 pub use fee_bump_envelope::{build_fee_bump_envelope, fee_bump_envelope_to_xdr_base64};

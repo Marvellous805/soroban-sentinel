@@ -144,6 +144,13 @@ pub async fn run_restore(args: RestoreArgs) -> i32 {
 }
 
 async fn run_restore_inner(args: RestoreArgs) -> Result<RestoreOutput, RestoreCommandError> {
+    if let Some(path) = &args.secret_file {
+        let secret = sentinel_core::adapters::read_secret_file(path, args.allow_insecure_perms).map_err(RestoreCommandError::Invalid)?;
+        match stellar_strkey::ed25519::PrivateKey::from_string(secret.as_str()) {
+            Ok(mut key) => key.0.fill(0),
+            Err(_) => return Err(RestoreCommandError::Invalid("secret file does not contain a valid Stellar secret key".to_string())),
+        }
+    }
     if args.base_fee == 0 {
         return Err(RestoreCommandError::Invalid(
             "--base-fee must be greater than 0".to_string(),

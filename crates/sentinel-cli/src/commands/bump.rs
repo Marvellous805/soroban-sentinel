@@ -21,6 +21,27 @@ pub async fn run_bump(args: BumpArgs) -> i32 {
         return EXIT_INVALID_ARGS;
     }
 
+    let secret = if let Some(path) = &args.secret_file {
+        match sentinel_core::adapters::read_secret_file(path, args.allow_insecure_perms) {
+            Ok(secret) => Some(secret),
+            Err(error) => { eprintln!("Error: {error}"); return EXIT_INVALID_ARGS; }
+        }
+    } else { std::env::var("SENTINEL_SECRET_KEY").ok().map(zeroize::Zeroizing::new) };
+    if args.submit && secret.is_none() {
+        eprintln!("Error: --secret-file or SENTINEL_SECRET_KEY is required with --submit");
+        return EXIT_INVALID_ARGS;
+    }
+    if let Some(secret) = &secret {
+        if args.submit || args.secret_file.is_some() {
+            match PrivateKey::from_string(secret.as_str()) {
+                Ok(mut key) => key.0.fill(0),
+                Err(_) => {
+                    eprintln!("Error: secret is not a valid Stellar secret key");
+                    return EXIT_INVALID_ARGS;
+                }
+            }
+        }
+    }
     let rpc_url = match resolve_rpc_url(&args.network, args.rpc_url.as_deref()) {
         Ok(url) => url,
         Err(error) => {
@@ -98,65 +119,27 @@ pub async fn run_bump(args: BumpArgs) -> i32 {
     }
 
     let mut signed_envelopes = Vec::new();
-    if args.submit || std::env::var_os("SENTINEL_SECRET_KEY").is_some() {
-        let secret = match std::env::var("SENTINEL_SECRET_KEY") {
-            Ok(secret) => secret,
-            Err(_) if args.submit => {
-                eprintln!("Error: SENTINEL_SECRET_KEY is required with --submit");
-                return EXIT_INVALID_ARGS;
+    if args.submit {
+        let secret = secret.as_ref().expect("validated above");
+        let mut private = PrivateKey::from_string(secret.as_str()).expect("validated above");
+        let mut seed = zeroize::Zeroizing::new(private.0);
+        private.0.fill(0);
+        let signing_key = ed25519_dalek::SigningKey::from_bytes(&seed);
+        zeroize::Zeroize::zeroize(&mut *seed);
+        for transaction in &output.transactions {
+            let mut envelope = TransactionEnvelope::from_xdr_base64(&transaction.transaction_xdr_base64, Limits::none()).expect("bundle output must contain valid envelope XDR");
+            let message = format!("{}{}", passphrase, transaction.transaction_xdr_base64);
+            let signature = signing_key.sign(message.as_bytes());
+            let public = PublicKey::from_payload(&signing_key.verifying_key().to_bytes()).expect("valid public key");
+            let hint = public.0[28..].try_into().expect("32-byte public key hint slice");
+            if let TransactionEnvelope::Tx(v1) = &mut envelope {
+                let mut signatures = v1.signatures.to_vec();
+                signatures.push(DecoratedSignature { hint: SignatureHint(hint), signature: Signature(signature.to_bytes().to_vec().try_into().expect("64-byte signature")) });
+                v1.signatures = VecM::try_from(signatures).expect("valid signature list");
             }
-            Err(_) => String::new(),
-        };
-
-        if args.submit {
-            let private = match PrivateKey::from_string(&secret) {
-                Ok(key) => key,
-                Err(_) => {
-                    eprintln!("Error: SENTINEL_SECRET_KEY is not a valid Stellar secret key");
-                    return EXIT_INVALID_ARGS;
-                }
-            };
-            let mut seed = private.0;
-            let signing_key = ed25519_dalek::SigningKey::from_bytes(&seed);
-            seed.fill(0);
-
-            for transaction in &output.transactions {
-                let mut envelope = TransactionEnvelope::from_xdr_base64(
-                    &transaction.transaction_xdr_base64,
-                    Limits::none(),
-                )
-                .expect("bundle output must contain valid envelope XDR");
-                let message = format!("{}{}", passphrase, transaction.transaction_xdr_base64);
-                let signature = signing_key.sign(message.as_bytes());
-                let public = PublicKey::from_payload(&signing_key.verifying_key().to_bytes())
-                    .expect("valid public key");
-                let hint = public.0[28..]
-                    .try_into()
-                    .expect("32-byte public key hint slice");
-
-                if let TransactionEnvelope::Tx(v1) = &mut envelope {
-                    let mut signatures = v1.signatures.to_vec();
-                    signatures.push(DecoratedSignature {
-                        hint: SignatureHint(hint),
-                        signature: Signature(
-                            signature
-                                .to_bytes()
-                                .to_vec()
-                                .try_into()
-                                .expect("64-byte signature"),
-                        ),
-                    });
-                    v1.signatures = VecM::try_from(signatures).expect("valid signature list");
-                }
-                signed_envelopes.push(
-                    envelope
-                        .to_xdr_base64(Limits::none())
-                        .expect("valid signed envelope"),
-                );
-            }
+            signed_envelopes.push(envelope.to_xdr_base64(Limits::none()).expect("valid signed envelope"));
         }
     }
-
     if args.submit {
         for envelope in &signed_envelopes {
             let response = reqwest::Client::new()
