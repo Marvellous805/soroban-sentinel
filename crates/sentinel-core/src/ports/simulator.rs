@@ -11,6 +11,13 @@ pub struct RentEstimate {
     pub memory_bytes: u64,
 }
 
+/// Optional resource adjustments for a simulation request.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SimulationOptions {
+    /// Additional instructions sent as simulateTransaction.resourceConfig.instructionLeeway.
+    pub instruction_leeway: Option<u32>,
+}
+
 /// Port for simulating unsigned Soroban transactions.
 #[async_trait]
 pub trait SimulationEngine: Send + Sync {
@@ -19,6 +26,14 @@ pub trait SimulationEngine: Send + Sync {
         transaction_xdr_base64: &str,
         latest_ledger: u32,
     ) -> SentinelResult<RentEstimate>;
+    async fn simulate_transaction_with_options(
+        &self,
+        transaction_xdr_base64: &str,
+        latest_ledger: u32,
+        _options: SimulationOptions,
+    ) -> SentinelResult<RentEstimate> {
+        self.simulate_transaction(transaction_xdr_base64, latest_ledger).await
+    }
 }
 
 #[derive(Debug, Clone, Default)]
