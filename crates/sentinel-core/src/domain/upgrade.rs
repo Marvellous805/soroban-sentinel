@@ -86,6 +86,7 @@ pub fn compare_contract_upgrade_locks(pinned: &[ContractCodeLock], live: &[Contr
         let status = match (baseline, current, pinned_hash.as_deref(), live_hash.as_deref()) {
             (Some(_), None, _, _) => "missing_contract",
             (None, Some(_), _, _) => "unlocked",
+            (None, None, _, _) => "missing_contract",
             (Some(expected), Some(actual), _, _) if expected.sac && actual.sac => "sac",
             (Some(expected), Some(actual), _, _) if expected.sac != actual.sac => "changed",
             (Some(_), Some(_), Some(expected), Some(actual)) if expected == actual => "match",
