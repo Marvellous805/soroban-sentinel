@@ -1,10 +1,10 @@
 use assert_cmd::Command;
-use sentinel_core::derive_contract_instance_key;
+use sentinel_core::{derive_contract_instance_key, derive_persistent_symbol_key};
 use serde_json::Value;
 use stellar_strkey::Contract;
 use stellar_xdr::curr::{
     ContractDataDurability, ContractDataEntry, ContractExecutable, ExtensionPoint, Hash,
-    LedgerEntryData, Limits, ScAddress, ScContractInstance, ScVal, WriteXdr,
+    LedgerEntryData, Limits, ScAddress, ScContractInstance, ScSymbol, ScVal, WriteXdr,
 };
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -24,6 +24,63 @@ fn instance_xdr(contract: [u8; 32]) -> String {
     .unwrap()
 }
 
+fn persistent_xdr(contract: [u8; 32], symbol: &str) -> String {
+    LedgerEntryData::ContractData(ContractDataEntry {
+        ext: ExtensionPoint::V0,
+        contract: ScAddress::Contract(Hash(contract)),
+        key: ScVal::Symbol(ScSymbol(symbol.try_into().unwrap())),
+        durability: ContractDataDurability::Persistent,
+        val: ScVal::U32(42),
+    }).to_xdr_base64(Limits::none()).unwrap()
+}
+
+#[tokio::test]
+async fn watch_digest_batches_five_breaches_into_one_teams_webhook() {
+    let rpc = MockServer::start().await;
+    let webhook = MockServer::start().await;
+    let contract_bytes = [9u8; 32];
+    let contract = Contract(contract_bytes).to_string();
+    let entries: Vec<_> = (0..5).map(|index| {
+        let symbol = format!("KEY{index}");
+        serde_json::json!({
+            "key": derive_persistent_symbol_key(&contract_bytes, &symbol).unwrap(),
+            "xdr": persistent_xdr(contract_bytes, &symbol),
+            "liveUntilLedgerSeq": 1000,
+            "lastModifiedLedgerSeq": 90
+        })
+    }).collect();
+    let rpc_entries = entries.clone();
+    Mock::given(method("POST"))
+        .and(path("/"))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            match body["method"].as_str().unwrap() {
+                "getLatestLedger" => ResponseTemplate::new(200).set_body_json(serde_json::json!({"jsonrpc":"2.0","id":1,"result":{"sequence":100,"protocolVersion":22}})),
+                "getLedgerEntries" => ResponseTemplate::new(200).set_body_json(serde_json::json!({"jsonrpc":"2.0","id":1,"result":{"latestLedger":100,"entries":rpc_entries}})),
+                "getLedgers" => ResponseTemplate::new(200).set_body_json(serde_json::json!({"jsonrpc":"2.0","id":1,"result":{"ledgers":[]}})),
+                method => panic!("unexpected method: {method}"),
+            }
+        }).mount(&rpc).await;
+    Mock::given(method("POST"))
+        .and(path("/hooks/alert"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&webhook).await;
+
+    let webhook_url = format!("{}/hooks/alert", webhook.uri());
+    Command::cargo_bin("sentinel").unwrap().args([
+        "watch", &contract, "--rpc-url", &rpc.uri(), "--interval", "1",
+        "--max-iterations", "1", "--key", "KEY0", "--key", "KEY1",
+        "--key", "KEY2", "--key", "KEY3", "--key", "KEY4",
+        "--alert-teams", &webhook_url, "--alert-digest-window", "60",
+    ]).assert().success();
+    let requests = webhook.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1, "five simultaneous breaches should be one digest POST");
+    let payload: Value = serde_json::from_slice(&requests[0].body).unwrap();
+    let serialized = payload.to_string();
+    assert!(serialized.contains("5 breaching entries"));
+    for index in 0..5 { assert!(serialized.contains(&format!("KEY{index}"))); }
+}
 #[tokio::test]
 async fn watch_state_file_prevents_duplicate_alerts_across_restarts() {
     let rpc = MockServer::start().await;
@@ -90,6 +147,63 @@ async fn watch_state_file_prevents_duplicate_alerts_across_restarts() {
     assert_eq!(requests.len(), 1, "duplicate alert fired after restart");
 }
 
+fn persistent_xdr(contract: [u8; 32], symbol: &str) -> String {
+    LedgerEntryData::ContractData(ContractDataEntry {
+        ext: ExtensionPoint::V0,
+        contract: ScAddress::Contract(Hash(contract)),
+        key: ScVal::Symbol(ScSymbol(symbol.try_into().unwrap())),
+        durability: ContractDataDurability::Persistent,
+        val: ScVal::U32(42),
+    }).to_xdr_base64(Limits::none()).unwrap()
+}
+
+#[tokio::test]
+async fn watch_digest_batches_five_breaches_into_one_teams_webhook() {
+    let rpc = MockServer::start().await;
+    let webhook = MockServer::start().await;
+    let contract_bytes = [9u8; 32];
+    let contract = Contract(contract_bytes).to_string();
+    let entries: Vec<_> = (0..5).map(|index| {
+        let symbol = format!("KEY{index}");
+        serde_json::json!({
+            "key": derive_persistent_symbol_key(&contract_bytes, &symbol).unwrap(),
+            "xdr": persistent_xdr(contract_bytes, &symbol),
+            "liveUntilLedgerSeq": 1000,
+            "lastModifiedLedgerSeq": 90
+        })
+    }).collect();
+    let rpc_entries = entries.clone();
+    Mock::given(method("POST"))
+        .and(path("/"))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            match body["method"].as_str().unwrap() {
+                "getLatestLedger" => ResponseTemplate::new(200).set_body_json(serde_json::json!({"jsonrpc":"2.0","id":1,"result":{"sequence":100,"protocolVersion":22}})),
+                "getLedgerEntries" => ResponseTemplate::new(200).set_body_json(serde_json::json!({"jsonrpc":"2.0","id":1,"result":{"latestLedger":100,"entries":rpc_entries}})),
+                "getLedgers" => ResponseTemplate::new(200).set_body_json(serde_json::json!({"jsonrpc":"2.0","id":1,"result":{"ledgers":[]}})),
+                method => panic!("unexpected method: {method}"),
+            }
+        }).mount(&rpc).await;
+    Mock::given(method("POST"))
+        .and(path("/hooks/alert"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&webhook).await;
+
+    let webhook_url = format!("{}/hooks/alert", webhook.uri());
+    Command::cargo_bin("sentinel").unwrap().args([
+        "watch", &contract, "--rpc-url", &rpc.uri(), "--interval", "1",
+        "--max-iterations", "1", "--key", "KEY0", "--key", "KEY1",
+        "--key", "KEY2", "--key", "KEY3", "--key", "KEY4",
+        "--alert-teams", &webhook_url, "--alert-digest-window", "60",
+    ]).assert().success();
+    let requests = webhook.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1, "five simultaneous breaches should be one digest POST");
+    let payload: Value = serde_json::from_slice(&requests[0].body).unwrap();
+    let serialized = payload.to_string();
+    assert!(serialized.contains("5 breaching entries"));
+    for index in 0..5 { assert!(serialized.contains(&format!("KEY{index}"))); }
+}
 #[tokio::test]
 async fn watch_corrupted_state_file_warns_and_starts_fresh() {
     let rpc = MockServer::start().await;

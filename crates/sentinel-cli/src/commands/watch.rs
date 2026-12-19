@@ -187,6 +187,41 @@ pub fn save_hysteresis_state(
     std::fs::rename(&tmp, path)
 }
 
+async fn dispatch_digest_report(
+    report: &TTLReport,
+    dispatchers: &mut [IncidentDispatcher],
+    datadog: &mut Option<DatadogAdapter>,
+    mattermost: Option<&MattermostAlertDispatcher>,
+    teams: &mut Option<TeamsAlertDispatcher>,
+    telegram: Option<&TelegramAlertDispatcher>,
+    telegram_reported: &mut HashMap<String, RiskLevel>,
+    max_items: usize,
+) {
+    let keys: Vec<String> = report.entries.iter().map(|entry| entry.key_identifier.clone()).collect();
+    for dispatcher in dispatchers {
+        if let Err(error) = dispatcher.observe(report, &keys).await { eprintln!("Watch notification failed: {error}"); }
+    }
+    if let Some(dd) = datadog.as_mut() {
+        if let Err(error) = dd.observe(report).await { eprintln!("Datadog notification failed: {error}"); }
+    }
+    if let Some(dispatcher) = mattermost {
+        if let Err(error) = dispatcher.dispatch(report).await { eprintln!("Watch Mattermost notification failed: {error}"); }
+    }
+    if let Some(dispatcher) = teams.as_mut() {
+        if let Err(error) = dispatcher.observe_digest(report, max_items).await { eprintln!("Teams notification failed: {error}"); }
+    }
+    if let Some(dispatcher) = telegram {
+        match dispatcher.handle_digest(report, max_items).await {
+            Ok(_) => {
+                for entry in &report.entries {
+                    let key = dedup_key(&report.network, &report.contract_id, &entry.key_identifier);
+                    telegram_reported.insert(key, entry.status);
+                }
+            }
+            Err(error) => eprintln!("Watch Telegram notification failed: {error}"),
+        }
+    }
+}
 pub async fn run_watch(args: WatchArgs) -> i32 {
     if args.scan.baseline.is_some() || args.scan.fail_on_regression {
         eprintln!("Error: baseline comparison is available with sentinel scan");
@@ -294,6 +329,8 @@ pub async fn run_watch(args: WatchArgs) -> i32 {
         .map(|(k, v)| (k.clone(), *v))
         .collect();
     let mut iteration: u64 = 0;
+    let digest_window = Duration::from_secs(args.alert_digest_window);
+    let mut digest = crate::alerts::digest::AlertDigest::new(args.alert_digest_max_items);
 
     loop {
         iteration += 1;
@@ -319,37 +356,24 @@ pub async fn run_watch(args: WatchArgs) -> i32 {
                 });
                 let dispatch_alerts = args.state_file.is_none() || has_new_alert;
                 if dispatch_alerts {
-                    for dispatcher in &mut dispatchers {
-                        if let Err(error) = dispatcher.observe(&report, &keys).await {
-                            eprintln!("Watch notification failed: {error}");
+                    if args.alert_digest_window == 0 {
+                        for dispatcher in &mut dispatchers {
+                            if let Err(error) = dispatcher.observe(&report, &keys).await { eprintln!("Watch notification failed: {error}"); }
                         }
-                    }
-                    if let Some(dd) = datadog.as_mut() {
-                        if let Err(error) = dd.observe(&report).await {
-                            eprintln!("Datadog notification failed: {error}");
+                        if let Some(dd) = datadog.as_mut() {
+                            if let Err(error) = dd.observe(&report).await { eprintln!("Datadog notification failed: {error}"); }
                         }
-                    }
-                    if let Some(dispatcher) = mattermost_dispatcher.as_ref() {
-                        if let Err(error) = dispatcher.dispatch(&report).await {
-                            eprintln!("Watch Mattermost notification failed: {error}");
+                        if let Some(dispatcher) = mattermost_dispatcher.as_ref() {
+                            if let Err(error) = dispatcher.dispatch(&report).await { eprintln!("Watch Mattermost notification failed: {error}"); }
                         }
-                    }
-                    if let Some(dispatcher) = &telegram_dispatcher {
-                        if let Err(error) = dispatch_telegram_report(
-                            dispatcher,
-                            &report,
-                            &keys,
-                            &mut telegram_reported,
-                        )
-                        .await
-                        {
-                            eprintln!("Watch Telegram notification failed: {error}");
+                        if let Some(dispatcher) = &telegram_dispatcher {
+                            if let Err(error) = dispatch_telegram_report(dispatcher, &report, &keys, &mut telegram_reported).await { eprintln!("Watch Telegram notification failed: {error}"); }
                         }
-                    }
-                    if let Some(teams) = teams.as_mut() {
-                        if let Err(error) = teams.observe(&report).await {
-                            eprintln!("Teams notification failed: {error}");
+                        if let Some(teams) = teams.as_mut() {
+                            if let Err(error) = teams.observe(&report).await { eprintln!("Teams notification failed: {error}"); }
                         }
+                    } else {
+                        digest.add(&report);
                     }
                 }
                 for (entry, key) in report.entries.iter().zip(&keys) {
@@ -373,9 +397,28 @@ pub async fn run_watch(args: WatchArgs) -> i32 {
             }
             Err(error) => eprintln!("Watch scan failed: {error}"),
         }
-        if args.max_iterations.is_some_and(|max| iteration >= max) {
+        let max_iterations_reached = args.max_iterations.is_some_and(|max| iteration >= max);
+        if args.alert_digest_window > 0 && (digest.max_reached() || digest.expired(digest_window) || max_iterations_reached) {
+            if let Some(report) = digest.take() {
+                dispatch_digest_report(&report, &mut dispatchers, &mut datadog, mattermost_dispatcher.as_ref(), &mut teams, telegram_dispatcher.as_ref(), &mut telegram_reported, args.alert_digest_max_items).await;
+            }
+        }
+        if max_iterations_reached {
             return EXIT_OK;
         }
-        tokio::time::sleep(Duration::from_secs(args.interval)).await;
+        let sleep_for = digest.time_until_expiry(digest_window).map_or(Duration::from_secs(args.interval), |remaining| remaining.min(Duration::from_secs(args.interval)));
+        let interrupted = tokio::select! {
+            _ = tokio::time::sleep(sleep_for) => false,
+            result = tokio::signal::ctrl_c() => {
+                if let Err(error) = result { eprintln!("Could not listen for Ctrl+C: {error}"); }
+                true
+            }
+        };
+        if interrupted {
+            if let Some(report) = digest.take() {
+                dispatch_digest_report(&report, &mut dispatchers, &mut datadog, mattermost_dispatcher.as_ref(), &mut teams, telegram_dispatcher.as_ref(), &mut telegram_reported, args.alert_digest_max_items).await;
+            }
+            return EXIT_OK;
+        }
     }
 }

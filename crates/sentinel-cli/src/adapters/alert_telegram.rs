@@ -377,6 +377,21 @@ impl TelegramAlertDispatcher {
         Ok(true)
     }
 
+    /// Sends one summary message for a buffered watch digest.
+    pub async fn handle_digest(&self, report: &TTLReport, max_items: usize) -> Result<bool, TelegramAlertError> {
+        let mut entries: Vec<_> = report.entries.iter().filter(|entry| entry.status != RiskLevel::Ok).collect();
+        if entries.is_empty() { return Ok(false); }
+        entries.sort_by(|a, b| b.status.cmp(&a.status).then(a.remaining_ledgers.cmp(&b.remaining_ledgers)));
+        let top = entries.iter().take(max_items).map(|entry| format!("{} ({}, {} ledgers)", escape_html(&entry.key_identifier), entry.status, entry.remaining_ledgers)).collect::<Vec<_>>().join(", ");
+        let payload = TelegramSendMessagePayload {
+            chat_id: self.config.chat_id.clone(),
+            text: format!("🚨 <b>Soroban TTL alert digest</b>\n{} breaching entries for <code>{}</code> ({})\nWorst risk: <b>{}</b>\nTop urgent keys: {}", entries.len(), escape_html(&report.contract_id), escape_html(&report.network), report.overall_status, top),
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+        };
+        self.send_payload(&payload).await?;
+        Ok(true)
+    }
     /// Consumes [`SentinelEvent`] messages from a Tokio `mpsc` channel until the
     /// channel closes, dispatching alerts for every [`SentinelEvent::RiskThresholdBreached`].
     ///

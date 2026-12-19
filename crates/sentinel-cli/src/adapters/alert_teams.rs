@@ -70,6 +70,19 @@ impl TeamsAlertDispatcher {
         }
     }
 
+    /// Sends a single Adaptive Card summarizing the newly breached entries.
+    pub async fn observe_digest(&mut self, report: &TTLReport, max_items: usize) -> Result<(), String> {
+        let new_entries: Vec<_> = report.entries.iter().filter(|entry| entry.status != RiskLevel::Ok && !self.reported.contains(&format!("{}:{}:{}", report.network, report.contract_id, entry.key_identifier))).collect();
+        if new_entries.is_empty() { return Ok(()); }
+        let mut sorted = new_entries.clone();
+        sorted.sort_by(|a, b| b.status.cmp(&a.status).then(a.remaining_ledgers.cmp(&b.remaining_ledgers)));
+        let top = sorted.iter().take(max_items).map(|entry| format!("{} ({}, {} ledgers)", entry.key_identifier, entry.status, entry.remaining_ledgers)).collect::<Vec<_>>().join(", ");
+        let payload = json!({"type":"message","attachments":[{"contentType":"application/vnd.microsoft.card.adaptive","contentUrl":null,"content":{"$schema":"https://adaptivecards.io/schemas/adaptive-card.json","type":"AdaptiveCard","version":"1.5","body":[{"type":"TextBlock","text":format!("Soroban TTL alert digest: {} breaching entries", new_entries.len()),"weight":"Bolder","size":"Large","wrap":true},{"type":"FactSet","facts":[{"title":"Contract ID","value":report.contract_id},{"title":"Network","value":report.network},{"title":"Worst risk","value":report.overall_status.to_string()},{"title":"Top urgent keys","value":top}]}]}}]});
+        let response = self.client.post(self.webhook_url.clone()).json(&payload).send().await.map_err(|_| "Teams webhook request failed")?;
+        if !response.status().is_success() { return Err(format!("Teams webhook returned HTTP {}", response.status())); }
+        for entry in new_entries { self.reported.insert(format!("{}:{}:{}", report.network, report.contract_id, entry.key_identifier)); }
+        Ok(())
+    }
     async fn send_card(
         &self,
         report: &TTLReport,

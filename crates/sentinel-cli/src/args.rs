@@ -235,6 +235,12 @@ pub struct WatchArgs {
         value_name = "WEBHOOK_URL"
     )]
     pub alert_teams: Option<String>,
+    /// Buffer alert entries for this many seconds before sending a digest (0 sends immediately)
+    #[arg(long = "alert-digest-window", default_value_t = 0)]
+    pub alert_digest_window: u64,
+    /// Flush a digest after this many distinct breaching entries
+    #[arg(long = "alert-digest-max-items", default_value_t = 20, value_parser = clap::value_parser!(usize).range(1..))]
+    pub alert_digest_max_items: usize,
 }
 
 impl std::fmt::Debug for WatchArgs {
