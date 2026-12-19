@@ -47,7 +47,54 @@ pub fn detect_contract_upgrade(
     })
 }
 
-pub fn format_contract_code_hash(hash: &[u8; 32]) -> String {
+
+/// Deterministic baseline lock for a contract executable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContractCodeLock {
+    pub contract_id: String,
+    pub wasm_hash: Option<String>,
+    pub sac: bool,
+}
+
+/// Fleet-wide contract executable baseline persisted in sentinel.lock.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContractUpgradeLock {
+    pub version: u32,
+    pub contracts: Vec<ContractCodeLock>,
+}
+
+/// Difference between a locked contract and its live executable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContractUpgradeDiff {
+    pub contract_id: String,
+    pub pinned_wasm_hash: Option<String>,
+    pub live_wasm_hash: Option<String>,
+    pub sac: bool,
+    pub status: String,
+}
+
+/// Classifies every live contract against a lock, including missing baseline entries.
+pub fn compare_contract_upgrade_locks(pinned: &[ContractCodeLock], live: &[ContractCodeLock]) -> Vec<ContractUpgradeDiff> {
+    let pinned_by_id = pinned.iter().map(|entry| (entry.contract_id.as_str(), entry)).collect::<std::collections::BTreeMap<_, _>>();
+    let live_by_id = live.iter().map(|entry| (entry.contract_id.as_str(), entry)).collect::<std::collections::BTreeMap<_, _>>();
+    let ids = pinned_by_id.keys().chain(live_by_id.keys()).copied().collect::<std::collections::BTreeSet<_>>();
+    ids.into_iter().map(|contract_id| {
+        let baseline = pinned_by_id.get(contract_id).copied();
+        let current = live_by_id.get(contract_id).copied();
+        let pinned_hash = baseline.and_then(|entry| entry.wasm_hash.clone());
+        let live_hash = current.and_then(|entry| entry.wasm_hash.clone());
+        let status = match (baseline, current, pinned_hash.as_deref(), live_hash.as_deref()) {
+            (Some(_), None, _, _) => "missing_contract",
+            (None, Some(_), _, _) => "unlocked",
+            (Some(expected), Some(actual), _, _) if expected.sac && actual.sac => "sac",
+            (Some(expected), Some(actual), _, _) if expected.sac != actual.sac => "changed",
+            (Some(_), Some(_), Some(expected), Some(actual)) if expected == actual => "match",
+            (Some(_), Some(_), _, None) => "missing_code",
+            (Some(_), Some(_), _, Some(_)) => "changed",
+        };
+        ContractUpgradeDiff { contract_id: contract_id.to_owned(), pinned_wasm_hash: pinned_hash, live_wasm_hash: live_hash, sac: current.is_some_and(|entry| entry.sac), status: status.to_owned() }
+    }).collect()
+}pub fn format_contract_code_hash(hash: &[u8; 32]) -> String {
     use std::fmt::Write;
 
     let mut encoded = String::with_capacity(hash.len() * 2);

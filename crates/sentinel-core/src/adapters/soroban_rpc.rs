@@ -15,7 +15,7 @@ use crate::domain::FeePercentiles;
 use crate::domain::TARGET_LEDGER_CLOSE_SECONDS;
 use crate::error::{SentinelError, SentinelResult};
 use crate::ports::reader::{LatestLedgerInfo, LedgerReader, RawLedgerEntry};
-use crate::ports::simulator::SimulationEngine;
+use crate::ports::simulator::{SimulationEngine, SimulationOptions};
 
 /// Maximum number of keys allowed in a single `getLedgerEntries` request by Soroban RPC.
 pub const MAX_KEYS_PER_REQUEST: usize = 200;
@@ -562,7 +562,18 @@ impl SorobanRpcClient {
         footprint_xdr_base64: &str,
         latest_ledger: u32,
     ) -> SentinelResult<SimulationCacheEntry> {
-        let cache_key = footprint_cache_key(footprint_xdr_base64);
+        self.simulate_transaction_with_options(transaction_xdr_base64, footprint_xdr_base64, latest_ledger, SimulationOptions::default()).await
+    }
+
+    #[tracing::instrument(skip(self, transaction_xdr_base64, footprint_xdr_base64))]
+    pub async fn simulate_transaction_with_options(
+        &self,
+        transaction_xdr_base64: &str,
+        footprint_xdr_base64: &str,
+        latest_ledger: u32,
+        options: SimulationOptions,
+    ) -> SentinelResult<SimulationCacheEntry> {
+        let cache_key = footprint_cache_key(&format!("{}:{:?}", footprint_xdr_base64, options.instruction_leeway));
         if let Some(cache) = &self.simulation_cache {
             if let Some(cached) = cache.get(&cache_key, latest_ledger) {
                 return Ok(cached);
@@ -572,7 +583,7 @@ impl SorobanRpcClient {
         let result: SimulateTransactionResult = self
             .send_rpc_request(
                 "simulateTransaction",
-                serde_json::json!({ "transaction": transaction_xdr_base64 }),
+                simulation_params(transaction_xdr_base64, options),
             )
             .await?;
 
@@ -1112,6 +1123,13 @@ where
     }
 }
 
+fn simulation_params(transaction_xdr_base64: &str, options: SimulationOptions) -> serde_json::Value {
+    let mut params = serde_json::json!({ "transaction": transaction_xdr_base64 });
+    if let Some(instruction_leeway) = options.instruction_leeway {
+        params["resourceConfig"] = serde_json::json!({ "instructionLeeway": instruction_leeway });
+    }
+    params
+}
 fn parse_fee_percentiles(result: &serde_json::Value) -> SentinelResult<FeePercentiles> {
     let stats = result
         .get("sorobanInclusionFee")
@@ -1141,6 +1159,7 @@ fn parse_fee_percentiles(result: &serde_json::Value) -> SentinelResult<FeePercen
         p50: parse("p50")?,
         p80: parse("p80")?,
         p90: parse("p90")?,
+        p99: parse("p99")?,
     })
 }
 

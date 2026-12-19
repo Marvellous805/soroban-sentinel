@@ -96,6 +96,8 @@ pub enum Commands {
 
     /// Inspect a Stellar Asset Contract's instance metadata, admin, and holder/allowance TTLs
     Sac(SacArgs),
+    /// Pin and verify fleet contract WASM hashes
+    UpgradeCheck(UpgradeCheckArgs),
 }
 
 /// Command-line arguments for `sentinel sac`.
@@ -153,11 +155,31 @@ pub struct DoctorArgs {
 }
 
 #[derive(Args, Debug, Clone)]
+pub struct UpgradeCheckArgs {
+    #[arg(long, default_value = "sentinel.toml", value_name = "PATH")]
+    pub config: std::path::PathBuf,
+    #[arg(long, default_value = "sentinel.lock", value_name = "PATH")]
+    pub lockfile: std::path::PathBuf,
+    #[arg(long, conflicts_with = "update")]
+    pub init: bool,
+    #[arg(long)]
+    pub update: bool,
+    #[arg(long, default_value = "text", value_parser = ["text", "json"])]
+    pub format: String,
+}
+
+#[derive(Args, Debug, Clone)]
 pub struct EstimateGasArgs {
     #[arg(value_name = "CONTRACT_ID")]
     pub contract_id: String,
     #[arg(long = "extend-by", value_name = "LEDGERS")]
     pub extend_by: u32,
+    /// Fee percentile to use as the transaction inclusion fee
+    #[arg(long, value_parser = ["p50", "p90", "p99"])]
+    pub fee_percentile: Option<String>,
+    /// Extra simulation instruction allowance as a percentage of 50,000 instructions
+    #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100))]
+    pub resource_leeway: Option<u8>,
     #[arg(long, default_value = "testnet", value_name = "NETWORK")]
     pub network: String,
     #[arg(long, value_name = "URL", env = "SOROBAN_RPC_URL")]
@@ -838,6 +860,12 @@ pub struct BumpArgs {
     /// Ledger TTL extension target.
     #[arg(long, value_name = "LEDGERS")]
     pub extend_to: u32,
+    /// Fee percentile to use as the transaction inclusion fee
+    #[arg(long, value_parser = ["p50", "p90", "p99"])]
+    pub fee_percentile: Option<String>,
+    /// Extra simulation instruction allowance as a percentage of 50,000 instructions
+    #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100))]
+    pub resource_leeway: Option<u8>,
 
     #[arg(long, default_value = "testnet")]
     pub network: String,

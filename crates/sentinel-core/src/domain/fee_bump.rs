@@ -8,6 +8,7 @@ pub struct FeePercentiles {
     pub p50: u64,
     pub p80: u64,
     pub p90: u64,
+    pub p99: u64,
 }
 
 /// Urgency level used to select a fee percentile.
@@ -75,6 +76,7 @@ mod tests {
             p50: 100,
             p80: 500,
             p90: 900,
+            p99: 1200,
         }
     }
 
@@ -124,6 +126,7 @@ mod tests {
                     p50: 0,
                     p80: 0,
                     p90: 0,
+                    p99: 0,
                 },
                 FeeUrgency::Critical,
                 10
@@ -136,6 +139,7 @@ mod tests {
                     p50: 100,
                     p80: 90,
                     p90: 200,
+                    p99: 300,
                 },
                 FeeUrgency::Critical,
                 300

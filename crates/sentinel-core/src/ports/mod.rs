@@ -15,7 +15,7 @@ pub use rate_limit::{
     DEFAULT_RATE_LIMIT_BURST_SIZE, DEFAULT_RATE_LIMIT_RPS,
 };
 pub use reader::{LatestLedgerInfo, LedgerReader, RawLedgerEntry, ReaderHealth};
-pub use simulator::{MockSimulationEngine, RentEstimate, SimulationEngine};
+pub use simulator::{MockSimulationEngine, RentEstimate, SimulationEngine, SimulationOptions};
 pub mod submitter;
 pub use submitter::{
     MockTransactionSubmitter, SubmissionOutcome, SubmissionPolicy, TransactionSubmitter,

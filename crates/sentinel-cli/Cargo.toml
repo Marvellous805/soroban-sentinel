@@ -25,6 +25,7 @@ parquet = ["dep:parquet", "dep:arrow-array", "dep:arrow-schema"]
 
 [dependencies]
 serde_yaml = "0.9"
+tempfile.workspace = true
 sentinel-core.workspace = true
 clap.workspace = true
 tokio.workspace = true
