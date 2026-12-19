@@ -36,6 +36,12 @@ async fn estimate_gas_reports_json_and_table_using_mock_testnet_footprint() {
         .and(path("/"))
         .respond_with(move |request: &wiremock::Request| {
             let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+            if body["method"] == "getFeeStats" {
+                return ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "jsonrpc":"2.0", "id":1,
+                    "result":{"sorobanInclusionFee":{"p50":"100","p80":"300","p90":"600","p99":"900"}}
+                }));
+            }
             assert_eq!(body["method"], "getLedgerEntries");
             ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "jsonrpc":"2.0", "id":1,
@@ -57,6 +63,10 @@ async fn estimate_gas_reports_json_and_table_using_mock_testnet_footprint() {
             "5000",
             "--rpc-url",
             &server.uri(),
+            "--fee-percentile",
+            "p90",
+            "--resource-leeway",
+            "10",
             "--format",
             "json",
         ])
@@ -75,13 +85,16 @@ async fn estimate_gas_reports_json_and_table_using_mock_testnet_footprint() {
     let entry_bytes = data.to_xdr(Limits::none()).unwrap().len() as u64;
     let read_bytes = key_bytes + entry_bytes;
     let estimated_cpu = 75_000 + 50_000 + entry_bytes * 100;
+    assert_eq!(json["selected_fee_percentile"], "p90");
+    assert_eq!(json["estimated_inclusion_fee_stroops"], 600);
+    assert_eq!(json["resource_leeway_instructions"], 5000);
     assert_eq!(json["extend_by_ledgers"], 5000);
     assert_eq!(json["estimated_read_bytes"], read_bytes);
     assert_eq!(json["estimated_write_bytes"], entry_bytes);
     assert_eq!(json["estimated_cpu_instructions"], estimated_cpu);
     assert_eq!(
         json["recommended_cpu_instructions"],
-        (estimated_cpu * 115).div_ceil(100)
+        (estimated_cpu * 115).div_ceil(100) + 5000
     );
     assert_eq!(json["entries"][0]["entry_type"], "contract_instance");
     assert!(json["estimate_method"]

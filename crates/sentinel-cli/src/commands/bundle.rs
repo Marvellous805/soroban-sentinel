@@ -152,6 +152,10 @@ impl From<sentinel_core::error::SentinelError> for BundleCommandError {
 }
 
 pub(crate) async fn run_bundle_inner(args: BundleArgs) -> Result<BundleOutput, BundleCommandError> {
+    run_bundle_inner_with_leeway(args, None).await
+}
+
+pub(crate) async fn run_bundle_inner_with_leeway(args: BundleArgs, instruction_leeway: Option<u32>) -> Result<BundleOutput, BundleCommandError> {
     if args.extend_by == 0 {
         return Err(BundleCommandError::Invalid(
             "--extend-by must be greater than 0".to_string(),
@@ -263,7 +267,7 @@ pub(crate) async fn run_bundle_inner(args: BundleArgs) -> Result<BundleOutput, B
             base_fee_stroops,
             initial_data,
         )?;
-        let simulation = simulate_transaction(&http_client, &rpc_url, &initial_envelope).await?;
+        let simulation = simulate_transaction(&http_client, &rpc_url, &initial_envelope, instruction_leeway).await?;
         let resource_fee_stroops = simulation
             .min_resource_fee
             .ok_or_else(|| {
@@ -496,17 +500,20 @@ async fn simulate_transaction(
     client: &reqwest::Client,
     rpc_url: &str,
     envelope: &TransactionEnvelope,
+    instruction_leeway: Option<u32>,
 ) -> Result<SimulationResult, BundleCommandError> {
     let transaction_xdr = envelope
         .to_xdr_base64(Limits::none())
         .map_err(|error| BundleCommandError::Invalid(error.to_string()))?;
+    let mut params = serde_json::json!({ "transaction": transaction_xdr });
+    if let Some(instruction_leeway) = instruction_leeway {
+        params["resourceConfig"] = serde_json::json!({ "instructionLeeway": instruction_leeway });
+    }
     let request = serde_json::json!({
         "jsonrpc": "2.0",
         "id": 1,
         "method": "simulateTransaction",
-        "params": {
-            "transaction": transaction_xdr
-        }
+        "params": params
     });
     let response = client
         .post(rpc_url)

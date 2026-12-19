@@ -8,7 +8,8 @@ use stellar_xdr::curr::{
 };
 
 use crate::args::{BumpArgs, BundleArgs};
-use crate::commands::bundle::run_bundle_inner;
+use crate::commands::bundle::run_bundle_inner_with_leeway;
+use sentinel_core::SorobanRpcClient;
 use crate::commands::scan::{resolve_rpc_url, EXIT_INVALID_ARGS, EXIT_RPC_FAILURE};
 
 pub async fn run_bump(args: BumpArgs) -> i32 {
@@ -68,6 +69,21 @@ pub async fn run_bump(args: BumpArgs) -> i32 {
         }
     }
 
+    let base_fee = if let Some(percentile) = args.fee_percentile.as_deref() {
+        match SorobanRpcClient::new(rpc_url.clone()).get_fee_stats().await {
+            Ok(stats) => percentile_fee(&stats, percentile).and_then(|fee| u32::try_from(fee).ok()).filter(|fee| *fee > 0).unwrap_or_else(|| {
+                eprintln!("Warning: fee stats were unusable; falling back to 100 stroops");
+                100
+            }),
+            Err(error) => {
+                eprintln!("Warning: getFeeStats unavailable ({error}); falling back to 100 stroops");
+                100
+            }
+        }
+    } else {
+        100
+    };
+    let instruction_leeway = args.resource_leeway.map(|percent| u32::from(percent) * 500);
     let bundle_args = BundleArgs {
         contracts: vec![args.contract_id.clone()],
         keys: args.key.clone(),
@@ -75,12 +91,12 @@ pub async fn run_bump(args: BumpArgs) -> i32 {
         manifest: None,
         source_account: args.source_account.clone(),
         extend_by: args.extend_to,
-        base_fee: 100,
+        base_fee,
         network: args.network.clone(),
         rpc_url: Some(rpc_url.clone()),
     };
 
-    let output = match run_bundle_inner(bundle_args).await {
+    let output = match run_bundle_inner_with_leeway(bundle_args, instruction_leeway).await {
         Ok(output) => output,
         Err(error) => {
             eprintln!("Error: {error:?}");
@@ -205,4 +221,13 @@ pub async fn run_bump(args: BumpArgs) -> i32 {
     );
 
     0
+}
+
+fn percentile_fee(stats: &sentinel_core::domain::FeePercentiles, percentile: &str) -> Option<u64> {
+    match percentile {
+        "p50" => Some(stats.p50),
+        "p90" => Some(stats.p90),
+        "p99" => Some(stats.p99),
+        _ => None,
+    }
 }
